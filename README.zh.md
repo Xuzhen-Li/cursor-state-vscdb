@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-我的 Mac 重启后，Cursor 一直卡在「Loading chats」，Agent 连一句 `hello` 都不回复。表面上看像网络故障，实际原因在于 Cursor 本地的 SQLite 文件 `state.vscdb` 已经膨胀到约 52 GB。将该文件移走并让 Cursor 新建数据库后，`hello` 立刻恢复响应。
+我的 Mac 重启后，Cursor 一直卡在「Loading chats」，Agent 连最简单的 `hello` 都不回复。表面上看像是网络出了问题，其实原因在本地：Cursor 的 SQLite 数据库文件 `state.vscdb` 已经涨到了约 52 GB。把这个文件移走，让 Cursor 重新建一个新的数据库后，`hello` 马上就能正常回复了。
 
-本仓库记录了这次排查的完整过程、一个不写数据库的检查脚本，以及在不丢失旧数据的前提下恢复 Cursor 正常使用的方法。
+本仓库整理了这次排查的完整经过、一个只读不写的检查脚本，以及在不丢失旧数据的前提下让 Cursor 恢复正常的方法。
 
 ## 检查你自己的文件
 
@@ -14,15 +14,15 @@ cd cursor-state-vscdb
 ./scripts/diagnose.sh
 ```
 
-脚本不会向数据库写入任何内容，它会输出文件大小、各表行数、总页数和空闲页数。运行需要 `bash`；统计行数和页数还需要安装 `sqlite3` 命令（若未安装则仅显示文件大小）。
+这个脚本不会往数据库里写入任何内容，只会输出文件大小、各表行数、总页数和空闲页数。运行它需要 `bash`；如果要统计行数和页数，电脑上还需要有 `sqlite3` 命令（没有的话就只显示文件大小）。
 
-打开方式取决于 Cursor 是否正在运行（脚本通过 `pgrep` 判断；也可设置 `CURSOR_DIAG_OPEN=immutable` 或 `CURSOR_DIAG_OPEN=readonly` 手动指定）：
+脚本打开文件的方式取决于 Cursor 当前有没有在运行。它会用 `pgrep` 自动判断，你也可以通过设置 `CURSOR_DIAG_OPEN=immutable` 或 `CURSOR_DIAG_OPEN=readonly` 来手动指定：
 
-- Cursor 已退出，且没有残留的 `state.vscdb-wal`：以 `file:…?mode=ro&immutable=1` 打开，SQLite 不会生成附属文件。immutable 模式会忽略 `-wal` 文件，因此若 Cursor 实际仍在运行，读取到的数字可能是旧的。
-- Cursor 已退出，但 `state.vscdb-wal` 非空（崩溃或强制退出后会出现这种情况）：改用 `sqlite3 -readonly`，将 `-wal` 中尚未合并的改动一并计入，并打印选择该模式的原因。
-- Cursor 正在运行：使用 `sqlite3 -readonly` 打开。由于 Cursor 的数据库处于 WAL 模式，SQLite 可能会在同目录下新建或更新 `state.vscdb-wal` 与 `state.vscdb-shm`。
+- 当 Cursor 已经退出，且没有残留的 `state.vscdb-wal` 时，脚本会以 `file:…?mode=ro&immutable=1` 打开，SQLite 不会生成任何附属文件。因为 immutable 模式会忽略 `-wal` 文件，如果 Cursor 其实还在后台运行，看到的数字可能会偏旧。
+- 当 Cursor 已经退出，但 `state.vscdb-wal` 里还有内容（程序崩溃或强制退出后常见这种情况）时，脚本会改用 `sqlite3 -readonly`，把 `-wal` 里还没合并的改动一起算进去，并告诉你为什么选了这个模式。
+- 当 Cursor 正在运行时，脚本会用 `sqlite3 -readonly` 打开。由于 Cursor 的数据库采用 WAL 模式，SQLite 可能会在同目录下新建或更新 `state.vscdb-wal` 和 `state.vscdb-shm`。
 
-文件默认位置（脚本在 macOS 和 Linux 上自动查找）：
+脚本在 macOS 和 Linux 上会自动查找默认路径：
 
 | 系统 | 路径 |
 |------|------|
@@ -30,17 +30,17 @@ cd cursor-state-vscdb
 | Linux | `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | Windows | `%APPDATA%\Cursor\User\globalStorage\state.vscdb`（无默认值，需设置 `CURSOR_STATE_DB`，WSL 下同样适用） |
 
-文件位于其他路径时：
+如果你的文件放在别的位置，可以这样指定路径：
 
 ```bash
 CURSOR_STATE_DB=/完整路径/state.vscdb ./scripts/diagnose.sh
 ```
 
-Cursor 运行时会持续写入该文件，如需精确数字请先退出 Cursor。正常退出后 `-wal` 通常为空，不会产生附属文件；崩溃后脚本会用 `-readonly` 读取残留的 `-wal`，此时可能会生成 `state.vscdb-shm`。
+想要最准确的数字，建议先退出 Cursor，因为它在运行时会不停往文件里写数据。正常退出后，`-wal` 通常是空的，也不会产生附属文件；如果之前发生过崩溃，脚本会用 `-readonly` 去读残留的 `-wal`，这时可能会生成 `state.vscdb-shm`。
 
 ## Cursor 现在就卡住了怎么办
 
-如果文件已有几十 GB 且 Cursor 无法加载聊天记录：先退出 Cursor，再将 `state.vscdb` 及其同目录下的 `-wal`、`-shm` 文件移入备份文件夹，切勿删除。下次启动时 Cursor 会自动新建一个空文件。具体命令见 [怎么做](docs/02-how-to.md) 第 2 节。
+如果文件已经涨到几十 GB，而且 Cursor 打不开聊天记录，请先退出 Cursor，再把 `state.vscdb` 连同同目录下的 `-wal` 和 `-shm` 文件一起移到备份文件夹里，千万不要直接删除。下次打开 Cursor 时，它会自动新建一个空文件。具体操作命令可以看 [怎么做](docs/02-how-to.md) 第 2 节。
 
 ## 实测数据
 
@@ -68,10 +68,10 @@ agent-transcripts     ≈ 1015 个文件，约 728 MB
 
 图：
 
-- [Storage layout](figures/schematic/storage-layout/preview.png)：`state.vscdb` 和 transcript 文件的位置
-- [Recovery flow](figures/schematic/recovery-flow/preview.png)：退出、移走文件、重新开始，之后按需导出或 GC
-- [Size compare](figures/charts/size-compare/preview.png)：数据库与 transcripts、workspace、cache 的大小对比（对数坐标）
-- [KV shape](figures/charts/kv-shape/preview.png)：各表行数（对数坐标）
+- [Storage layout](figures/schematic/storage-layout/preview.png)：展示 `state.vscdb` 和 transcript 文件的位置关系
+- [Recovery flow](figures/schematic/recovery-flow/preview.png)：展示退出、移走文件、重新开始，以及后续按需导出或 GC 的流程
+- [Size compare](figures/charts/size-compare/preview.png)：对比数据库与 transcripts、workspace、cache 的体积大小（对数坐标）
+- [KV shape](figures/charts/kv-shape/preview.png)：展示各表的行数分布（对数坐标）
 
 ## 许可证
 

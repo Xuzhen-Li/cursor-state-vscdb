@@ -2,9 +2,9 @@
 
 [中文](README.zh.md)
 
-After a reboot, Cursor on my Mac hung on "Loading chats" and the Agent would not reply to a plain `hello`. It looked like a network issue, but it was not: Cursor's local SQLite database, `state.vscdb`, had grown to about 52 GB. Moving that file aside so Cursor could create a fresh one restored `hello` replies immediately.
+After a reboot, Cursor on my Mac got stuck on "Loading chats," and the Agent would not reply even to a simple `hello`. It looked like a network problem, but the real cause was local: Cursor's SQLite database file, `state.vscdb`, had grown to about 52 GB. Moving that file aside so Cursor could start a fresh one brought `hello` replies back right away.
 
-This repository contains the full write-up of that incident, a script that inspects your own file without writing to it, and the steps I used to get Cursor working again without losing old data.
+This repository shares the full write-up of what happened, a read-only script that checks your own file without changing it, and the steps I used to get Cursor working again without losing old data.
 
 ## Check your own file
 
@@ -14,15 +14,15 @@ cd cursor-state-vscdb
 ./scripts/diagnose.sh
 ```
 
-The script never writes to the database. It prints the file size, table row counts, and page and freelist counts. It requires `bash`; row and page counts also require the `sqlite3` CLI (without it, only file sizes are shown).
+The script never modifies your database. It prints the file size, table row counts, and page and freelist counts. You need `bash` to run it, and the `sqlite3` CLI to see row and page counts (if `sqlite3` is not installed, the script only shows file sizes).
 
-How it opens the file depends on whether Cursor is running (checked via `pgrep`; set `CURSOR_DIAG_OPEN=immutable` or `CURSOR_DIAG_OPEN=readonly` to override):
+How the script opens the file depends on whether Cursor is currently running. It checks this with `pgrep`, and you can override the mode by setting `CURSOR_DIAG_OPEN=immutable` or `CURSOR_DIAG_OPEN=readonly`:
 
-- Cursor closed and no leftover `state.vscdb-wal`: opens the file as `file:…?mode=ro&immutable=1`. SQLite creates no side files. Immutable mode ignores any `-wal` file, so if Cursor is actually running, the numbers may be out of date.
-- Cursor closed but `state.vscdb-wal` is non-empty (which happens after a crash or force-quit): runs `sqlite3 -readonly` so the changes still in the `-wal` are counted, and prints why.
-- Cursor running: runs `sqlite3 -readonly`. Because the Cursor database uses WAL mode, SQLite may create or update `state.vscdb-wal` and `state.vscdb-shm` alongside it.
+- When Cursor is closed and there is no leftover `state.vscdb-wal`, the script opens the file with `file:…?mode=ro&immutable=1`. SQLite does not create any extra side files. Because immutable mode ignores any `-wal` file, the numbers may be out of date if Cursor is actually still running.
+- When Cursor is closed but `state.vscdb-wal` is not empty (which can happen after a crash or force-quit), the script runs `sqlite3 -readonly` so changes still sitting in the `-wal` file are included in the count, and it prints a note explaining why.
+- When Cursor is running, the script runs `sqlite3 -readonly`. Because Cursor's database uses WAL mode, SQLite may create or update `state.vscdb-wal` and `state.vscdb-shm` next to it.
 
-Default file locations (checked automatically on macOS and Linux):
+Default file locations checked automatically on macOS and Linux:
 
 | System | Path |
 |--------|------|
@@ -30,17 +30,17 @@ Default file locations (checked automatically on macOS and Linux):
 | Linux | `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | Windows | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (no default: set `CURSOR_STATE_DB`, also under WSL) |
 
-For any other location:
+If your file is somewhere else, point the script to it directly:
 
 ```bash
 CURSOR_STATE_DB=/full/path/to/state.vscdb ./scripts/diagnose.sh
 ```
 
-Quit Cursor first if you want exact numbers, since Cursor writes to the file while running. After a normal quit, `-wal` is usually empty and no side files are created; after a crash, the script reads the leftover `-wal` with `-readonly`, which may create `state.vscdb-shm`.
+Quit Cursor first if you want exact numbers, since Cursor keeps writing to the file while it is open. After a normal quit, `-wal` is usually empty and no side files are created. After a crash, the script reads the leftover `-wal` file with `-readonly`, which may create `state.vscdb-shm`.
 
 ## If Cursor is stuck right now
 
-If the file is tens of GB and Cursor will not load chats, quit Cursor, then move `state.vscdb` along with its `-wal` and `-shm` files into a backup folder. Do not delete them. Cursor creates a new empty file on the next startup. Exact commands are in [How to](docs/02-how-to.md), section 2.
+If your file has grown to tens of GB and Cursor will not load chats, quit Cursor first, then move `state.vscdb` together with its `-wal` and `-shm` files into a backup folder. Do not delete them. Cursor will create a fresh empty file the next time you open it. You can find the exact commands in [How to](docs/02-how-to.md), section 2.
 
 ## What I measured
 
@@ -68,10 +68,10 @@ agent-transcripts     ≈ 1015 files, ~728 MB
 
 Figures:
 
-- [Storage layout](figures/schematic/storage-layout/preview.png): `state.vscdb` next to the transcript files
-- [Recovery flow](figures/schematic/recovery-flow/preview.png): quit, move the file aside, start fresh, then export or GC if you want
-- [Size compare](figures/charts/size-compare/preview.png): the DB compared against transcripts, workspace, and cache (log scale)
-- [KV shape](figures/charts/kv-shape/preview.png): row counts per table (log scale)
+- [Storage layout](figures/schematic/storage-layout/preview.png): shows `state.vscdb` next to the transcript files
+- [Recovery flow](figures/schematic/recovery-flow/preview.png): shows how to quit, move the file aside, start fresh, and then export or run GC if you want
+- [Size compare](figures/charts/size-compare/preview.png): compares the database against transcripts, workspace, and cache (log scale)
+- [KV shape](figures/charts/kv-shape/preview.png): shows row counts per table (log scale)
 
 ## License
 
